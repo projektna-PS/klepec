@@ -1,0 +1,145 @@
+
+syntax = "proto3";
+
+package klepec;
+
+option go_package = "klepec/proto;klepec";
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
+// Basic data types
+
+message User {
+  int64 id = 1;
+  string name = 2;
+}
+
+message Turn {
+  int64 seq = 1;
+  string user_text = 2;
+  string assistant_text = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+
+enum NodeType {
+  NODE_TYPE_UNSPECIFIED = 0;
+  NODE_TYPE_INFERENCE = 1;
+  NODE_TYPE_STORAGE = 2;
+}
+
+message NodeInfo {
+  string node_id = 1;
+  string address = 2;
+  NodeType type = 3;
+}
+
+// Gateway
+
+service Gateway {
+  rpc CreateUser(CreateUserRequest) returns (User);
+  rpc GetServingNode(ServingNodeRequest) returns (ServingNodeResponse);
+  rpc Register(RegisterRequest) returns (ClusterState);
+  rpc Heartbeat(HeartbeatRequest) returns (ClusterState);
+}
+
+message CreateUserRequest {
+  string name = 1;
+  string request_id = 2;
+}
+
+message ServingNodeRequest {
+  int64 user_id = 1;
+}
+
+message ServingNodeResponse {
+  NodeInfo node = 1;
+}
+
+message RegisterRequest {
+  NodeInfo node = 1;
+}
+
+message HeartbeatRequest {
+  string node_id = 1;
+}
+
+message ClusterState {
+  NodeInfo storage = 1;
+  repeated NodeInfo inference_nodes = 2;
+}
+
+// Chat API
+
+service ChatService {
+  rpc Connect(ConnectRequest) returns (stream ConversationEvent);
+  rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+  rpc ResetConversation(ResetConversationRequest) returns (google.protobuf.Empty);
+}
+
+message ConnectRequest {
+  int64 user_id = 1;
+}
+
+message ConversationEvent {
+  oneof event {
+    google.protobuf.Empty connected = 1;
+    Turn turn_appended = 2;
+    google.protobuf.Empty reset = 3;
+  }
+}
+
+message GetHistoryRequest {
+  int64 user_id = 1;
+}
+
+message GetHistoryResponse {
+  repeated Turn turns = 1;
+}
+
+message SendMessageRequest {
+  int64 user_id = 1;
+  string text = 2;
+  string request_id = 3;
+}
+
+message SendMessageResponse {
+  Turn turn = 1;
+  TokenUsage usage = 2;
+}
+
+message ResetConversationRequest {
+  int64 user_id = 1;
+  string request_id = 2;
+}
+
+message TokenUsage {
+  int32 prompt_tokens = 1;
+  int32 answer_tokens = 2;
+  int64 total_tokens = 3;
+}
+
+// Storage API
+
+service Storage {
+  rpc CreateUser(CreateUserRequest) returns (User);
+  rpc AppendTurn(AppendTurnRequest) returns (AppendTurnResponse);
+  rpc ResetConversation(ResetConversationRequest) returns (google.protobuf.Empty);
+  rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
+}
+
+message AppendTurnRequest {
+  int64 user_id = 1;
+  string request_id = 2;
+  string user_text = 3;
+  string assistant_text = 4;
+  int32 prompt_tokens = 5;
+  int32 answer_tokens = 6;
+}
+
+message AppendTurnResponse {
+  Turn turn = 1;
+  TokenUsage usage = 2;
+  bool duplicate = 3;
+}
