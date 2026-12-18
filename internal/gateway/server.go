@@ -1,66 +1,108 @@
 package gateway
 
 import (
-    "sync"
 	"context"
+	"sync"
+
+	"klepec/internal/routing"
+	pb "klepec/proto"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-
-    pb "klepec/proto"
 )
 
 type Server struct {
-    pb.UnimplementedGatewayServer
+	pb.UnimplementedGatewayServer
 
-    mu sync.Mutex
+	mu sync.Mutex
 
-    storage *pb.NodeInfo
-    inferenceNodes map[string]*pb.NodeInfo			// registrirani InferenceNode strežniki, ključ je naslov strežnika
+	storage        *pb.NodeInfo
+	inferenceNodes map[string]*pb.NodeInfo // registrirani InferenceNode strežniki, ključ je NodeID strežnika
 }
 
 func NewServer() *Server {
-    return &Server{
-        inferenceNodes: make(map[string]*pb.NodeInfo),
-    }
+	return &Server{
+		inferenceNodes: make(map[string]*pb.NodeInfo),
+	}
 }
 
 func (s *Server) Register(
-    ctx context.Context,
-    req *pb.RegisterRequest,
-) (*pb.ClusterState, error) {						// ClusterState vsebuje informacije o trenutem stanju gruče
-    if req == nil || req.Node == nil {
-        return nil, status.Error(codes.InvalidArgument, "manjkajo podatki o vozlišču")
-    }
+	ctx context.Context,
+	req *pb.RegisterRequest,
+) (*pb.ClusterState, error) { // ClusterState vsebuje informacije o trenutem stanju gruče
+	if req == nil || req.Node == nil {
+		return nil, status.Error(codes.InvalidArgument, "manjkajo podatki o vozlišču")
+	}
 
-    s.mu.Lock()
-    defer s.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-    node := req.Node
+	node := req.Node
 
-    switch node.Type {
-    case pb.NodeType_NODE_TYPE_STORAGE:
-        s.storage = node
+	switch node.Type {
+	case pb.NodeType_NODE_TYPE_STORAGE:
+		s.storage = node
 
-    case pb.NodeType_NODE_TYPE_INFERENCE:
-        s.inferenceNodes[node.NodeId] = node
+	case pb.NodeType_NODE_TYPE_INFERENCE:
+		s.inferenceNodes[node.NodeId] = node
 
-    default:
-        return nil, status.Error(codes.InvalidArgument, "neznan tip vozlišča")
-    }
+	default:
+		return nil, status.Error(codes.InvalidArgument, "neznan tip vozlišča")
+	}
 
-    return &pb.ClusterState{
-        Storage:        s.storage,
-        InferenceNodes: getInferenceNodes(s.inferenceNodes),
-    }, nil
+	return &pb.ClusterState{
+		Storage:        s.storage,
+		InferenceNodes: getInferenceNodes(s.inferenceNodes),
+	}, nil
 }
 
 func getInferenceNodes(nodes map[string]*pb.NodeInfo) []*pb.NodeInfo {
-    result := make([]*pb.NodeInfo, 0, len(nodes))
+	result := make([]*pb.NodeInfo, 0, len(nodes))
 
-    for _, node := range nodes {
-        result = append(result, node)
-    }
+	for _, node := range nodes {
+		result = append(result, node)
+	}
 
-    return result
+	return result
+}
+
+// GetServingNode določi inferenčni strežnik za posameznega uporabnika.
+func (s *Server) GetServingNode(
+	ctx context.Context,
+	req *pb.ServingNodeRequest,
+) (*pb.ServingNodeResponse, error) {
+
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "manjka zahtevek")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(s.inferenceNodes) == 0 {
+		return nil, status.Error(
+			codes.Unavailable,
+			"ni registriranih inferenčnih strežnikov",
+		)
+	}
+
+	// Pripravimo seznam registriranih inferenčnih strežnikov.
+	nodes := getInferenceNodes(s.inferenceNodes)
+
+	// Uporabimo skupno implementacijo consistent hashinga.
+	hashRing := routing.NewConsistentHash(nodes)
+
+	// Poiščemo vozlišče, ki je odgovorno za uporabnika.
+	node := hashRing.GetNode(req.UserId)
+
+	if node == nil {
+		return nil, status.Error(
+			codes.Unavailable,
+			"ni mogoče določiti inferenčnega strežnika",
+		)
+	}
+
+	return &pb.ServingNodeResponse{
+		Node: node,
+	}, nil
 }
