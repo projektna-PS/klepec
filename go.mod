@@ -8,7 +8,6 @@ require (
 )
 
 require (
-	github.com/liminalpurple/llama-go v0.0.0-20261215150035-aa8f33744a84 // indirect
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
